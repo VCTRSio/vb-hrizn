@@ -17,7 +17,7 @@ use Vctrs\Plugins\VbHrizn\Support\HriznRelation;
 /**
  * Synchronous listener for the core inbound-webhook event. The core
  * InboundWebhookManager has already resolved the tenant from the opaque slug,
- * verified the HMAC over the raw body, enforced freshness, and deduped replays —
+ * verified the HMAC over the raw body (HriznWebhookScheme), and deduped replays —
  * and fires this event INSIDE the resolved tenant scope. We only act on our own
  * deliveries (routing_key = 'vb-hrizn') and record each dispatch as an
  * IntegrationRun (start → succeed/fail, no cadence: hrizn's inbound traffic is
