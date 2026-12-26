@@ -70,6 +70,23 @@ it('registerWebhook derives the callback origin from app.url when no override is
         && str_contains($req['url'], $ep->slug));
 });
 
+it('says whether HRIZN delivered the test event, using the fields HRIZN documents', function () {
+    HriznNamespace::patch('rooftop', PLUGIN_TEST_TENANT, ['apiKey' => 'hzk_ok', 'webhookId' => 'wh_1']);
+    // https://api-docs.hrizn.io/api-reference/webhooks/test
+    Http::fakeSequence('api.app.hrizn.io/v1/public/webhooks/wh_1/test')
+        ->push(['data' => ['webhook_id' => 'wh_1', 'delivered' => true, 'response_status' => 202, 'response_body' => '']])
+        ->push(['data' => ['webhook_id' => 'wh_1', 'delivered' => false, 'response_status' => 404, 'response_body' => 'Token not found']])
+        ->push(['data' => ['webhook_id' => 'wh_1', 'delivered' => false, 'response_status' => null]]);
+    $this->actingAs(pluginTestUser('rooftop_owner'));
+
+    $this->postJson('/api/v1/hrizn/settings/webhook/test')
+        ->assertOk()->assertJsonPath('data', ['http_status' => 202, 'success' => true]);
+    $this->postJson('/api/v1/hrizn/settings/webhook/test')
+        ->assertStatus(502)->assertJsonPath('error', 'HRIZN could not deliver the test event: this site answered 404.');
+    $this->postJson('/api/v1/hrizn/settings/webhook/test')
+        ->assertStatus(502)->assertJsonPath('error', 'HRIZN could not deliver the test event: this site did not answer.');
+});
+
 /** A delivery exactly as HRIZN documents it (https://api-docs.hrizn.io/webhooks). */
 function hzDocumentedDelivery(string $type, array $data): array
 {

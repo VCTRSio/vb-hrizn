@@ -192,10 +192,13 @@ class SettingsController extends Controller
         return HriznResponse::guard(function () use ($ctx, $ns) {
             $result = $this->clients->for($ctx->activeTenantType(), $ctx->activeTenantId())->testWebhook($ns['webhookId']);
 
-            return ApiResponse::success([
-                'http_status' => $result['http_status'] ?? null,
-                'success' => $result['success'] ?? false,
-            ]);
+            $status = $result['response_status'] ?? null;
+            if (($result['delivered'] ?? false) !== true) {
+                return ApiResponse::error('HRIZN could not deliver the test event: this site '
+                    .($status !== null ? "answered {$status}." : 'did not answer.'), 502);
+            }
+
+            return ApiResponse::success(['http_status' => $status, 'success' => true]);
         });
     }
 }

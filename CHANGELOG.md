@@ -15,6 +15,8 @@ All notable changes to HRIZN are documented here.
   webhook URL and signing secret do not change.
 - **Register Webhook** returned a 500 when the site address was not public `https`. It now
   answers 412 and says what to change, before creating or replacing anything.
+- **Send Test** always said the event was sent. It now shows an error when HRIZN reports that it
+  could not deliver it ([its documentation](https://api-docs.hrizn.io/api-reference/webhooks/test)).
 
 ### Notes
 - **Check your HRIZN subscription after updating.** HRIZN switches a webhook off after 10
