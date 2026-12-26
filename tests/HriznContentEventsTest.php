@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Vctrs\Plugins\VbHrizn\Models\HriznContent;
 use Vctrs\Plugins\VbHrizn\Models\HriznIdeacloud;
+use Vctrs\Plugins\VbHrizn\Support\HriznWebhookScheme;
 
 require_once __DIR__.'/hz_bootstrap.php';
 
@@ -19,7 +20,7 @@ beforeEach(function () {
 /** Provision this tenant's core WebhookEndpoint; return [slug, signingSecret]. */
 function hzEvProvisionEndpoint(): array
 {
-    $ep = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn');
+    $ep = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn', HriznWebhookScheme::ENDPOINT);
 
     return [$ep->slug, $ep->secrets['signing_secret']];
 }

@@ -2,6 +2,32 @@
 
 All notable changes to HRIZN are documented here.
 
+## [1.2.2] - 2026-12-26
+
+### Fixed
+- Webhooks from HRIZN were rejected with 400 on VCTRbase 1.2.0 and later, so finished or
+  failed content did not update, and its feed events and review tasks were never created.
+  That release changed what the platform's default verifier
+  signs; HRIZN signs the raw request body only
+  ([its documentation](https://api-docs.hrizn.io/webhooks)). The plugin now asks for the
+  body-only verifier when it registers.
+- Existing installs are repaired by the update itself (a migration), in every tenant. The
+  webhook URL and signing secret do not change.
+- **Register Webhook** returned a 500 when the site address was not public `https`. It now
+  answers 412 and says what to change, before creating or replacing anything.
+- **Send Test** always said the event was sent. It now shows an error when HRIZN reports that it
+  could not deliver it ([its documentation](https://api-docs.hrizn.io/api-reference/webhooks/test)).
+
+### Notes
+- **Check your HRIZN subscription after updating.** HRIZN switches a webhook off after 10
+  failed deliveries in a row, and the update cannot switch it back on. If events still do not
+  arrive, enable the webhook in the HRIZN dashboard, or press **Register Webhook** in the
+  HRIZN settings. Events HRIZN gave up on while it was failing are not sent again by this update.
+- Requires VCTRbase 1.2.0 or later. On an older version the update stops with a message and
+  leaves 1.2.1 in place.
+- Replays: HRIZN sends no signed timestamp or delivery-id header, so there is no time window.
+  An exact copy of a delivery is dropped as a duplicate, and any change to it breaks the signature.
+
 ## [1.2.1] - 2026-08-22
 
 ### Fixed

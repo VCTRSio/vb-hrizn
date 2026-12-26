@@ -12,6 +12,7 @@ use Vctrs\Plugins\VbHrizn\Listeners\HandleInboundWebhook;
 use Vctrs\Plugins\VbHrizn\Models\HriznContent;
 use Vctrs\Plugins\VbHrizn\Models\HriznIdeacloud;
 use Vctrs\Plugins\VbHrizn\Support\HriznNamespace;
+use Vctrs\Plugins\VbHrizn\Support\HriznWebhookScheme;
 
 require_once __DIR__.'/hz_bootstrap.php';
 
@@ -69,10 +70,97 @@ it('registerWebhook derives the callback origin from app.url when no override is
         && str_contains($req['url'], $ep->slug));
 });
 
+it('says whether HRIZN delivered the test event, using the fields HRIZN documents', function () {
+    HriznNamespace::patch('rooftop', PLUGIN_TEST_TENANT, ['apiKey' => 'hzk_ok', 'webhookId' => 'wh_1']);
+    // https://api-docs.hrizn.io/api-reference/webhooks/test
+    Http::fakeSequence('api.app.hrizn.io/v1/public/webhooks/wh_1/test')
+        ->push(['data' => ['webhook_id' => 'wh_1', 'delivered' => true, 'response_status' => 202, 'response_body' => '']])
+        ->push(['data' => ['webhook_id' => 'wh_1', 'delivered' => false, 'response_status' => 404, 'response_body' => 'Token not found']])
+        ->push(['data' => ['webhook_id' => 'wh_1', 'delivered' => false, 'response_status' => null]]);
+    $this->actingAs(pluginTestUser('rooftop_owner'));
+
+    $this->postJson('/api/v1/hrizn/settings/webhook/test')
+        ->assertOk()->assertJsonPath('data', ['http_status' => 202, 'success' => true]);
+    $this->postJson('/api/v1/hrizn/settings/webhook/test')
+        ->assertStatus(502)->assertJsonPath('error', 'HRIZN could not deliver the test event: this site answered 404.');
+    $this->postJson('/api/v1/hrizn/settings/webhook/test')
+        ->assertStatus(502)->assertJsonPath('error', 'HRIZN could not deliver the test event: this site did not answer.');
+});
+
+/** A delivery exactly as HRIZN documents it (https://api-docs.hrizn.io/webhooks). */
+function hzDocumentedDelivery(string $type, array $data): array
+{
+    return [
+        'id' => 'evt_1707000000000_abc1234', 'type' => $type, 'site_id' => (string) Str::uuid(),
+        'data' => $data, 'timestamp' => '2026-02-10T12:00:00.000Z', 'api_version' => '2025-01-01',
+    ];
+}
+
+/** Register through the settings route, with the HRIZN API faked; return the endpoint. */
+function hzRegisterWebhook($test, string $secret = 'whsec_live'): WebhookEndpoint
+{
+    config(['app.url' => 'https://app.example.com']);
+    HriznNamespace::patch('rooftop', PLUGIN_TEST_TENANT, ['apiKey' => 'hzk_ok']);
+    Http::fake(['api.app.hrizn.io/v1/public/webhooks*' => Http::response(['data' => ['id' => 'wh_1', 'secret' => $secret]], 201)]);
+    $test->actingAs(pluginTestUser('rooftop_owner'))->postJson('/api/v1/hrizn/settings/webhook')->assertOk();
+
+    return WebhookEndpoint::query()->where('routing_key', 'vb-hrizn')->where('status', 'active')->sole();
+}
+
+it('the endpoint registerWebhook sets up accepts a delivery signed the way HRIZN documents', function () {
+    $ep = hzRegisterWebhook($this);
+    $ic = HriznIdeacloud::withoutTenantScope()->create([
+        'tenant_type' => 'rooftop', 'tenant_id' => PLUGIN_TEST_TENANT, 'keyword' => 'k',
+        'status' => 'researching', 'hrizn_id' => 'ic_live', 'created_by' => (string) Str::uuid(),
+    ]);
+
+    // Only X-Webhook-Signature over the raw body: HRIZN documents no timestamp or delivery-id header.
+    postInbound($this, $ep->slug, hzDocumentedDelivery('ideacloud.completed', ['ideacloud_id' => 'ic_live', 'keyword' => 'k']), 'whsec_live')
+        ->assertStatus(202);
+
+    expect($ic->refresh()->status)->toBe('complete');
+});
+
+it('registering again repairs an endpoint that was set up with the wrong scheme, keeping its URL', function () {
+    $legacy = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn'); // as 1.2.x did
+
+    $ep = hzRegisterWebhook($this);
+
+    expect($ep->id)->toBe($legacy->id)->and($ep->slug)->toBe($legacy->slug);
+    postInbound($this, $ep->slug, hzDocumentedDelivery('ideacloud.failed', ['ideacloud_id' => 'x']), 'whsec_live')
+        ->assertStatus(202);
+});
+
+it('registerWebhook answers 412 with a clear message when the callback address is not public https', function (string $appUrl, ?string $override, array $body) {
+    config(['app.url' => $appUrl]);
+    HriznNamespace::patch('rooftop', PLUGIN_TEST_TENANT, ['apiKey' => 'hzk_ok', 'webhookId' => 'wh_old']);
+    if ($override !== null) {
+        app(PluginSettings::class)->setOverride('vb-hrizn', 'rooftop', PLUGIN_TEST_TENANT, ['webhookCallbackUrl' => $override]);
+        app()->forgetInstance(PluginSettings::class);
+    }
+    Http::fake();
+
+    $this->actingAs(pluginTestUser('rooftop_owner'))->postJson('/api/v1/hrizn/settings/webhook', $body)
+        ->assertStatus(412)
+        ->assertJsonPath('status', 'error')
+        ->assertJsonPath('data', null)
+        ->assertJsonPath('error', 'HRIZN can only send webhooks to a public https address. Set "Webhook Callback URL" in the HRIZN settings to one, or correct the site address.');
+
+    // Refused before any side effect: no endpoint left behind, the existing registration untouched.
+    Http::assertNothingSent();
+    expect(WebhookEndpoint::query()->where('routing_key', 'vb-hrizn')->count())->toBe(0)
+        ->and(HriznNamespace::get('rooftop', PLUGIN_TEST_TENANT)['webhookId'])->toBe('wh_old');
+})->with([
+    'http site address' => ['http://app.example.com', null, []],
+    'https localhost site address' => ['https://localhost', null, []],
+    'http override setting' => ['https://app.example.com', 'http://hooks.example.com', []],
+    'http callbackUrl in the request' => ['https://app.example.com', null, ['callbackUrl' => 'http://hooks.example.com']],
+]);
+
 /** Provision this tenant's core WebhookEndpoint; return [slug, signingSecret]. */
 function hzProvisionEndpoint(): array
 {
-    $ep = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn');
+    $ep = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn', HriznWebhookScheme::ENDPOINT);
 
     return [$ep->slug, $ep->secrets['signing_secret']];
 }

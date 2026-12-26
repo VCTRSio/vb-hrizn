@@ -44,6 +44,9 @@ gh release download v1.0.0 -R carmelosantana/vb-hrizn \
 # signature against keyId "vctrs-ed25519-2026" before enabling server code.
 ```
 
+Requires VCTRbase 1.2.0 or later (from HRIZN 1.2.2). Webhooks need a public `https` site
+address, or one set as **Webhook Callback URL** in the HRIZN settings.
+
 ## Usage
 
 Once enabled, the dashboard UI lives under `/dashboard/hrizn` and is tenant-scoped
@@ -79,7 +82,9 @@ reproduced standalone.
    lifecycle events (IdeaCloud/content completion) to core's **public** ingress
    (`POST /api/webhooks/inbound/{slug}` → `InboundWebhookManager`), which resolves the
    tenant from an opaque per-tenant `WebhookEndpoint` slug, verifies the HMAC over the
-   raw body (`HmacSha256Verifier`), enforces freshness, and dedupes replays before
+   raw body (core's `hmac-sha256-body` verifier, matching
+   [HRIZN's documented scheme](https://api-docs.hrizn.io/webhooks); see
+   `HriznWebhookScheme`), and dedupes replays before
    firing `InboundWebhookReceived` inside the tenant scope; the plugin's
    `HandleInboundWebhook` listener runs the lifecycle handlers and records each
    dispatch as a core `IntegrationRun`. The webhook **signing secret** is held on the

@@ -14,10 +14,13 @@ use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use Vctrs\Plugins\VbHrizn\Services\HriznClient;
 use Vctrs\Plugins\VbHrizn\Support\HriznClientFactory;
 use Vctrs\Plugins\VbHrizn\Support\HriznNamespace;
+use Vctrs\Plugins\VbHrizn\Support\HriznPreconditionException;
 use Vctrs\Plugins\VbHrizn\Support\HriznResponse;
+use Vctrs\Plugins\VbHrizn\Support\HriznWebhookScheme;
 
 class SettingsController extends Controller
 {
@@ -112,20 +115,14 @@ class SettingsController extends Controller
             ? $settings['webhookCallbackUrl'] : ($request->input('callbackUrl') ?: null);
 
         return HriznResponse::guard(function () use ($tt, $tid, $settingUrl) {
+            // Checked first, so a refused address leaves no endpoint behind.
+            $origin = $this->callbackOrigin($settingUrl);
+
             // Fetch-or-provision this tenant's inbound endpoint (one, keyed by routing_key).
             $endpoint = WebhookEndpoint::query()->where('routing_key', 'vb-hrizn')->where('status', 'active')->first()
-                ?? WebhookEndpoint::provision($tt, $tid, 'vb-hrizn');
+                ?? WebhookEndpoint::provision($tt, $tid, 'vb-hrizn', HriznWebhookScheme::ENDPOINT);
 
-            $path = route('webhooks.inbound', ['slug' => $endpoint->slug], absolute: false);
-            $origin = null;
-            if ($settingUrl !== null) {
-                $u = parse_url($settingUrl);
-                if (isset($u['scheme'], $u['host'])) {
-                    $origin = $u['scheme'].'://'.$u['host'].(isset($u['port']) ? ':'.$u['port'] : '');
-                }
-            }
-            $origin ??= rtrim((string) config('app.url'), '/');
-            $callbackUrl = OutboundUrl::assertSafe($origin.$path);
+            $callbackUrl = $origin.route('webhooks.inbound', ['slug' => $endpoint->slug], absolute: false);
 
             $client = $this->clients->for($tt, $tid);
             $ns = HriznNamespace::get($tt, $tid);
@@ -148,8 +145,12 @@ class SettingsController extends Controller
             ]);
 
             // The SaaS owns the signing secret — persist it ONTO the endpoint (encrypted
-            // by the cast), NOT in the plugin namespace. Keep webhookId for delete/test.
-            $endpoint->update(['secrets' => ['signing_secret' => (string) ($webhook['secret'] ?? '')]]);
+            // by the cast), NOT in the plugin namespace. Keep webhookId for delete/test. The
+            // scheme is written too, so a reused endpoint from an older version is corrected.
+            $endpoint->update([
+                ...HriznWebhookScheme::ENDPOINT,
+                'secrets' => ['signing_secret' => (string) ($webhook['secret'] ?? '')],
+            ]);
             HriznNamespace::patch($tt, $tid, [
                 'webhookId' => $webhook['id'] ?? null,
                 'webhookRegisteredAt' => now()->toIso8601String(),
@@ -157,6 +158,26 @@ class SettingsController extends Controller
 
             return ApiResponse::success(['success' => true, 'webhookId' => $webhook['id'] ?? null]);
         });
+    }
+
+    /**
+     * The scheme://host[:port] HRIZN will call: the override when it has one, else the site address.
+     *
+     * @throws HriznPreconditionException when it is not a public https address
+     */
+    private function callbackOrigin(?string $override): string
+    {
+        $origin = rtrim((string) config('app.url'), '/');
+        $u = $override !== null ? parse_url($override) : false;
+        if (isset($u['scheme'], $u['host'])) {
+            $origin = $u['scheme'].'://'.$u['host'].(isset($u['port']) ? ':'.$u['port'] : '');
+        }
+
+        try {
+            return OutboundUrl::assertSafe($origin);
+        } catch (InvalidArgumentException) {
+            throw new HriznPreconditionException('HRIZN can only send webhooks to a public https address. Set "Webhook Callback URL" in the HRIZN settings to one, or correct the site address.');
+        }
     }
 
     /** POST /api/v1/hrizn/settings/webhook/test — trigger a test delivery (core testWebhook). */
@@ -171,10 +192,13 @@ class SettingsController extends Controller
         return HriznResponse::guard(function () use ($ctx, $ns) {
             $result = $this->clients->for($ctx->activeTenantType(), $ctx->activeTenantId())->testWebhook($ns['webhookId']);
 
-            return ApiResponse::success([
-                'http_status' => $result['http_status'] ?? null,
-                'success' => $result['success'] ?? false,
-            ]);
+            $status = $result['response_status'] ?? null;
+            if (($result['delivered'] ?? false) !== true) {
+                return ApiResponse::error('HRIZN could not deliver the test event: this site '
+                    .($status !== null ? "answered {$status}." : 'did not answer.'), 502);
+            }
+
+            return ApiResponse::success(['http_status' => $status, 'success' => true]);
         });
     }
 }

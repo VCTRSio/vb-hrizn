@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Vctrs\Plugins\VbHrizn\Models\HriznContent;
+use Vctrs\Plugins\VbHrizn\Support\HriznWebhookScheme;
 
 require_once __DIR__.'/hz_bootstrap.php';
 
@@ -74,7 +75,7 @@ it('installs the signed vb-hrizn, boots it, serves an enveloped route, creates i
         'created_by' => $user->id,
     ]);
 
-    $ep = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn');
+    $ep = WebhookEndpoint::provision('rooftop', PLUGIN_TEST_TENANT, 'vb-hrizn', HriznWebhookScheme::ENDPOINT);
     $secret = $ep->secrets['signing_secret'];
 
     $raw = json_encode(['type' => 'content.completed', 'data' => ['article_id' => 'art_x']]);
